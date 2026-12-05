@@ -1,0 +1,12 @@
+{
+  "name": "pq-sign-vectors-bitcoin-silent-payments",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify": "node verify.mjs",
+    "gen": "node gen.mjs"
+  },
+  "dependencies": {
+    "@quantovainc/bitcoin-silent-payments-pq": "0.1.0"
+  }
+}
