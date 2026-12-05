@@ -1,0 +1,11 @@
+{
+  "name": "pq-sign-vectors-ml-kem-768",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "0.5.2"
+  }
+}

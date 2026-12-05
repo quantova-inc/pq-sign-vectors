@@ -48,6 +48,10 @@ The `cose-mldsa` directory carries a COSE_Sign1 interop corpus for ML-DSA at the
 
 The `ml-dsa-context` directory carries an ML-DSA interop corpus signed with an explicit context string, matching a ledger that signs with a context such as the soranet_pq crate in Hyperledger Iroha, with a context binding reject case.
 
+## ML-KEM key agreement
+
+The `ml-kem-768` directory carries a NIST ACVP conformance corpus for ML-KEM-768 under FIPS 203, the key encapsulation mechanism on the confidentiality side, covering key generation, encapsulation and decapsulation including an implicit rejection case. The vendored PQClean ML-KEM-768 in btxchain/btx reproduces it exactly.
+
 ## Bitcoin silent payments
 
 The `bitcoin-silent-payments` directory carries a conformance corpus for post quantum silent payments on Bitcoin, where the link between a static address and its outputs moves from elliptic curve Diffie Hellman to ML-KEM-768 and the spend moves to ML-DSA-44. It pins the address, the ciphertext, the shared secret, and the tweak, commitment, Merkle root, scriptPubKey and output address for every output, so independent wallets agree byte for byte.
