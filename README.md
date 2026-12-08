@@ -55,3 +55,7 @@ The `ml-kem-768` directory carries a NIST ACVP conformance corpus for ML-KEM-768
 ## Bitcoin silent payments
 
 The `bitcoin-silent-payments` directory carries a conformance corpus for post quantum silent payments on Bitcoin, where the link between a static address and its outputs moves from elliptic curve Diffie Hellman to ML-KEM-768 and the spend moves to ML-DSA-44. It pins the address, the ciphertext, the shared secret, and the tweak, commitment, Merkle root, scriptPubKey and output address for every output, so independent wallets agree byte for byte.
+
+## Author
+
+Authored and maintained by Paul O'Neil, founder of Quantova, at github.com/paul-o-neil.
