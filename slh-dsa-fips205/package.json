@@ -1,0 +1,13 @@
+{
+  "name": "pq-sign-vectors-slh-dsa-fips205",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify": "node verify.mjs",
+    "verify-full": "node verify_full.mjs",
+    "bench": "bash bench.sh"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "0.8.0"
+  }
+}
