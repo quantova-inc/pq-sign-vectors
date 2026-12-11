@@ -22,6 +22,7 @@
 import ctypes as C
 import hashlib
 import hmac
+import json
 import os
 import sys
 
@@ -106,6 +107,8 @@ def hkdf_sha256(ikm, salt, info, length):
 def path_entropy(algo, seed, path):
     if len(seed) < 16:
         raise ValueError("seed must be at least 128 bits")
+    if not (1 <= len(path) <= 255):            # at least one index, at most 255
+        raise ValueError("path depth must be 1 to 255")
     info = b"BIP-PQHD/v0/" + bytes([ALGO_ID[algo]])
     for idx in path:
         if not (0 <= idx < HARDENED):          # reject so one path maps to one key
@@ -241,14 +244,34 @@ def hash256(x):
     return hashlib.sha256(hashlib.sha256(x).digest()).digest()
 
 
+def creator_psbt(algo, pk, commit):
+    # the deterministic creator PSBT, pubkey and leaf commitment, no signature
+    return serialize_psbt([
+        (bytes([PSBT_IN_PQ_PUBKEY, ALGO_ID[algo]]), pk),
+        (bytes([PSBT_IN_PQ_LEAF_COMMIT]), commit),
+    ])
+
+
 # signature message defined by the spending output type, the BIP 360 post
-# quantum leaf opcodes. It is SHA256(domain_tag) || sighash, not defined here.
+# quantum leaf opcodes. It is SHA256(domain_tag) || sighash. The tag value is
+# BIP-PQSIG/leaf/v0 and sighash is the BIP 341 signature hash of the input,
+# computed by that output type. Here TEST_SIGHASH stands in for that hash so the
+# carriage and round trip can be exercised without the consensus context.
 DOMAIN_TAG = b"BIP-PQSIG/leaf/v0"
+TEST_SIGHASH = hashlib.sha256(b"BIP341-sighash:input0:SIGHASH_ALL").digest()
 
 
 def signature_message(sighash32):
     assert len(sighash32) == 32
     return hashlib.sha256(DOMAIN_TAG).digest() + sighash32
+
+
+# pinned creator PSBT bytes, keyed by (algorithm, path), loaded from the vectors
+try:
+    _V = json.load(open(os.path.join(HERE, "vectors.json")))
+    VEC = {(c["algorithm"], c["path"]): c.get("psbt_creator_hex") for c in _V["cases"]}
+except Exception:
+    VEC = {}
 
 
 def run_for(algo):
@@ -278,13 +301,15 @@ def run_for(algo):
     pk_prefix, _ = keygen_from_entropy(algo, ent[:n] + os.urandom(HKDF_L - n))
     check("key fixed by FIPS seed prefix", pk_prefix == pk_a)
 
-    # 4. an out of range index is refused
-    rejected = False
-    try:
-        derive(algo, seed, [HARDENED])
-    except ValueError:
-        rejected = True
-    check("out of range index rejected", rejected)
+    # 4. an out of range index, an empty path and an over long path are refused
+    def refused(path):
+        try:
+            derive(algo, seed, path)
+            return False
+        except ValueError:
+            return True
+    check("out of range index rejected", refused([HARDENED]))
+    check("empty and over long path rejected", refused([]) and refused([0] * 256))
 
     # 5. descriptor carries a valid BIP 380 checksum and round-trips
     desc = descriptor(algo, pk_a, fp, [360, 0, 0])
@@ -293,8 +318,7 @@ def run_for(algo):
 
     # 6. PSBT fields serialize inside a real PSBT and parse back exactly
     commit = hash256(pk_a)
-    sighash = hashlib.sha256(b"BIP341-sighash:input0:SIGHASH_ALL").digest()
-    msg = signature_message(sighash)
+    msg = signature_message(TEST_SIGHASH)
     sig = sign(algo, sk_a, msg)
     records = [
         (bytes([PSBT_IN_PQ_PUBKEY, ALGO_ID[algo]]), pk_a),
@@ -304,6 +328,11 @@ def run_for(algo):
     parsed = parse_psbt_input0(serialize_psbt(records))
     check("psbt round-trip pubkey", parsed[bytes([PSBT_IN_PQ_PUBKEY, ALGO_ID[algo]])] == pk_a)
     check("psbt round-trip signature", parsed[bytes([PSBT_IN_PQ_SIG, ALGO_ID[algo]])] == sig)
+
+    # 6b. the creator PSBT is deterministic and matches the pinned vector
+    cpsbt = creator_psbt(algo, pk_a, commit)
+    want = VEC.get((name, "360h/0h/0h"))
+    check("creator psbt matches vector", want is not None and cpsbt.hex() == want)
 
     # 7. a PSBT finalized from these fields verifies
     fpk = parsed[bytes([PSBT_IN_PQ_PUBKEY, ALGO_ID[algo]])]

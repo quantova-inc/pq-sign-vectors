@@ -27,6 +27,11 @@ SLH-DSA-SHA2-128s (`SK.seed || SK.prf || PK.seed` of FIPS 205). The reference
 checks this mapping directly by showing the key is unchanged when the bytes past
 `S` are replaced. Each path index is bound to `0 <= i < 2^31`.
 
+Each case also pins `psbt_creator_hex`, the deterministic creator PSBT (magic,
+global unsigned transaction, and an input map with `PSBT_IN_PQ_PUBKEY` and
+`PSBT_IN_PQ_LEAF_COMMIT`, no signature), so another implementation can test its
+encoding. A path has 1 to 255 indices and an empty path is not allowed.
+
 Signatures are not listed as fixed vectors. The reference instead proves that a
 signature made through the PSBT fields verifies and that a tampered signature is
 rejected, which does not depend on the signer's nonce strategy.
