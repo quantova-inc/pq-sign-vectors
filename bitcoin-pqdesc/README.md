@@ -4,7 +4,7 @@ Wallet layer reference and conformance vectors for the draft BIP **PQDESC**, "Po
 Quantum Key Derivation, Descriptors and PSBT Fields". The draft is authored by Paul
 O'Neil and sits beside the signing proposals (BIP 360 Pay to Merkle Root, and the
 post quantum signature opcode work) rather than competing with them. It supplies the
-part no proposal defines: how a wallet derives, describes and collaboratively signs
+part no proposal defines, how a wallet derives, describes and collaboratively signs
 ML-DSA and SLH-DSA keys so two wallets can interoperate.
 
 ## What is here
@@ -20,11 +20,16 @@ ML-DSA and SLH-DSA keys so two wallets can interoperate.
 ## Scope of the vectors
 
 Everything pinned in `vectors.json` is deterministic and reproducible. Key
-generation entropy is HKDF-SHA256 over the wallet seed and a hardened only path,
-so re-deriving a path reproduces the key exactly. Signatures are not pinned because
-the libbitcoinpqc signer is derandomized internally; the reference run instead
-proves that signing through the PSBT fields and verifying round trips, and that a
-tampered signature is rejected.
+generation entropy is HKDF-SHA256 over the wallet seed and a hardened only path.
+`KeyGen` is seeded with the first `S` bytes of that output, the standardized FIPS
+seed. `S = 32` for ML-DSA-44 (the FIPS 204 key generation seed) and `S = 48` for
+SLH-DSA-SHA2-128s (`SK.seed || SK.prf || PK.seed` of FIPS 205). The reference
+checks this mapping directly by showing the key is unchanged when the bytes past
+`S` are replaced. Each path index is bound to `0 <= i < 2^31`.
+
+Signatures are not listed as fixed vectors. The reference instead proves that a
+signature made through the PSBT fields verifies and that a tampered signature is
+rejected, which does not depend on the signer's nonce strategy.
 
 ## Running
 

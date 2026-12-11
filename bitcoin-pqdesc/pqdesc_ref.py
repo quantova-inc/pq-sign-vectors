@@ -2,13 +2,20 @@
 # Reference implementation and vector generator for Post Quantum Descriptors
 # and PSBT fields. It proves, against the real libbitcoinpqc crypto, that:
 #
-#   1. post quantum keys can be derived deterministically from a seed, and
-#      that derivation is hardened only because there is no public derivation
-#      for ML-DSA or SLH-DSA keys,
+#   1. post quantum keys derive deterministically from a seed, hardened only,
+#      and the key depends on exactly the FIPS seed prefix (32 bytes for
+#      ML-DSA-44, 48 bytes for SLH-DSA-SHA2-128s) of the HKDF output,
 #   2. a descriptor expression for a post quantum key carries a valid BIP 380
 #      checksum and round-trips,
-#   3. the proposed PSBT fields serialize and parse back exactly, and a PSBT
-#      signed through them verifies, while tampering is rejected.
+#   3. the proposed PSBT fields serialize inside a real PSBT (magic, global
+#      unsigned transaction, per input map) and parse back exactly, a PSBT
+#      finalized through them verifies, and tampering is rejected,
+#   4. an out of range index is refused, so one written path maps to one key.
+#
+# The signature carried in PSBT_IN_PQ_SIG is over the message defined by the
+# spending output type. This document does not define a new message. For a
+# BIP 360 leaf spent through the post quantum signature opcodes that message is
+# SHA256(domain_tag) || sighash, and the reference uses that construction.
 #
 # Exit code is non zero on any failure, so this doubles as a conformance gate.
 
@@ -28,9 +35,14 @@ ML_DSA_44 = 1
 SLH_DSA_128S = 2
 OK = 0
 ALGO_NAME = {ML_DSA_44: "ML-DSA-44", SLH_DSA_128S: "SLH-DSA-SHA2-128s"}
-# proposed descriptor algorithm tags and a 1 byte wire id
 ALGO_TAG = {ML_DSA_44: "mldsa", SLH_DSA_128S: "slhdsa"}
 ALGO_ID = {ML_DSA_44: 0x01, SLH_DSA_128S: 0x02}
+# FIPS seed length each algorithm consumes from the HKDF output:
+# ML-DSA-44 takes the 32 byte key generation seed (xi) of FIPS 204. The SLH-DSA
+# SHA2-128s key takes the 48 byte SK.seed || SK.prf || PK.seed of FIPS 205.
+FIPS_SEEDLEN = {ML_DSA_44: 32, SLH_DSA_128S: 48}
+HKDF_L = 128                   # buffer the reference library requires
+HARDENED = 0x80000000          # all post quantum derivation is hardened
 
 
 class Keypair(C.Structure):
@@ -51,10 +63,10 @@ for fn in ("keygen", "sign", "verify"):
     getattr(lib, "bitcoin_pqc_" + fn).restype = C.c_int
 
 
-def keygen_from_entropy(algo, entropy128):
-    assert len(entropy128) >= 128
+def keygen_from_entropy(algo, entropy):
+    assert len(entropy) == HKDF_L
     kp = Keypair()
-    rc = lib.bitcoin_pqc_keygen(algo, C.byref(kp), entropy128, len(entropy128))
+    rc = lib.bitcoin_pqc_keygen(algo, C.byref(kp), entropy, len(entropy))
     assert rc == OK, f"keygen rc={rc}"
     pk = C.string_at(kp.public_key, kp.public_key_size)
     sk = C.string_at(kp.secret_key, kp.secret_key_size)
@@ -77,14 +89,13 @@ def verify(algo, pk, msg, sig):
 
 # ---- HD derivation for post quantum keys ----------------------------------
 # No elliptic curve means no public child derivation, so every step is
-# hardened. We expand a path to 128 bytes of entropy with HKDF-SHA256 and feed
-# that to keygen. Re-deriving the same path reproduces the key exactly.
+# hardened. HKDF-SHA256 expands the path to HKDF_L bytes. The key is seeded with
+# the FIPS seed prefix of that output (32 bytes ML-DSA-44, 48 bytes SLH-DSA).
+# Re-deriving the same path reproduces the key exactly.
 
 def hkdf_sha256(ikm, salt, info, length):
     prk = hmac.new(salt, ikm, hashlib.sha256).digest()
-    okm = b""
-    t = b""
-    i = 1
+    okm, t, i = b"", b"", 1
     while len(okm) < length:
         t = hmac.new(prk, t + info + bytes([i]), hashlib.sha256).digest()
         okm += t
@@ -92,13 +103,19 @@ def hkdf_sha256(ikm, salt, info, length):
     return okm[:length]
 
 
-def derive(algo, seed, path):
-    # path is a list of hardened indices, e.g. [44, 0, 0] meaning 44h/0h/0h
+def path_entropy(algo, seed, path):
+    if len(seed) < 16:
+        raise ValueError("seed must be at least 128 bits")
     info = b"BIP-PQHD/v0/" + bytes([ALGO_ID[algo]])
     for idx in path:
-        info += (0x80000000 | idx).to_bytes(4, "big")
-    entropy = hkdf_sha256(seed, b"BIP-PQHD", info, 128)
-    return keygen_from_entropy(algo, entropy)
+        if not (0 <= idx < HARDENED):          # reject so one path maps to one key
+            raise ValueError("index out of range 0 <= i < 2^31")
+        info += (HARDENED | idx).to_bytes(4, "big")
+    return hkdf_sha256(seed, b"BIP-PQHD", info, HKDF_L)
+
+
+def derive(algo, seed, path):
+    return keygen_from_entropy(algo, path_entropy(algo, seed, path))
 
 
 # ---- BIP 380 descriptor checksum ------------------------------------------
@@ -139,15 +156,22 @@ def descsum(s):
     return "".join(CHECKSUM_CHARSET[(chk >> (5 * (7 - i))) & 31] for i in range(8))
 
 
+def origin_fingerprint(seed):
+    # first 4 bytes of SHA256(seed), not the BIP 32 fingerprint, since there is
+    # no elliptic curve public key to hash.
+    return hashlib.sha256(seed).digest()[:4]
+
+
 def descriptor(algo, pubkey, origin_fp, path):
-    # pq key expression inside a merkle-root tapscript leaf context
     o = "[" + origin_fp.hex() + "".join("/%dh" % i for i in path) + "]"
     inner = "%s(%s%s)" % (ALGO_TAG[algo], o, pubkey.hex())
-    body = "pqlr(%s)" % inner       # pq leaf root wrapper, requires BIP 360
+    body = "pqlr(%s)" % inner       # pq leaf wrapper, leaf script defined by BIP 360
     return body + "#" + descsum(body)
 
 
-# ---- PSBT fields ----------------------------------------------------------
+# ---- PSBT (BIP 174) -------------------------------------------------------
+PSBT_MAGIC = b"psbt\xff"
+PSBT_GLOBAL_UNSIGNED_TX = 0x00
 PSBT_IN_PQ_PUBKEY = 0x21       # keydata: algo id byte ; value: public key
 PSBT_IN_PQ_SIG = 0x22          # keydata: algo id byte ; value: signature
 PSBT_IN_PQ_LEAF_COMMIT = 0x23  # keydata: none ; value: HASH256(pubkey)
@@ -175,8 +199,8 @@ def serialize_map(records):
     return out + b"\x00"
 
 
-def parse_map(b):
-    recs, o = [], 0
+def parse_map(b, o):
+    recs = []
     while True:
         klen, o = read_cs(b, o)
         if klen == 0:
@@ -185,11 +209,46 @@ def parse_map(b):
         vlen, o = read_cs(b, o)
         val = b[o:o+vlen]; o += vlen
         recs.append((key, val))
-    return recs
+    return recs, o
+
+
+def minimal_unsigned_tx():
+    # one input spending a placeholder outpoint, one zero value output
+    tx = (1).to_bytes(4, "little")                       # version
+    tx += compactsize(1) + b"\x11" * 32 + (0).to_bytes(4, "little") + b"\x00" + b"\xff\xff\xff\xff"
+    tx += compactsize(1) + (0).to_bytes(8, "little") + compactsize(0)
+    tx += (0).to_bytes(4, "little")                      # locktime
+    return tx
+
+
+def serialize_psbt(input_records):
+    out = PSBT_MAGIC
+    out += serialize_map([(bytes([PSBT_GLOBAL_UNSIGNED_TX]), minimal_unsigned_tx())])
+    out += serialize_map(input_records)   # one input
+    out += serialize_map([])              # one output, empty
+    return out
+
+
+def parse_psbt_input0(blob):
+    assert blob[:5] == PSBT_MAGIC, "bad PSBT magic"
+    o = 5
+    _, o = parse_map(blob, o)             # global
+    recs, _ = parse_map(blob, o)          # input 0
+    return dict(recs)
 
 
 def hash256(x):
     return hashlib.sha256(hashlib.sha256(x).digest()).digest()
+
+
+# signature message defined by the spending output type, the BIP 360 post
+# quantum leaf opcodes. It is SHA256(domain_tag) || sighash, not defined here.
+DOMAIN_TAG = b"BIP-PQSIG/leaf/v0"
+
+
+def signature_message(sighash32):
+    assert len(sighash32) == 32
+    return hashlib.sha256(DOMAIN_TAG).digest() + sighash32
 
 
 def run_for(algo):
@@ -202,7 +261,7 @@ def run_for(algo):
         print(f"  [{'PASS' if cond else 'FAIL'}] {name}  {label}")
 
     seed = b"\x01" * 32
-    fp = hashlib.sha256(seed).digest()[:4]
+    fp = origin_fingerprint(seed)
 
     # 1. derivation is deterministic
     pk_a, sk_a = derive(algo, seed, [360, 0, 0])
@@ -213,34 +272,47 @@ def run_for(algo):
     pk_b, _ = derive(algo, seed, [360, 0, 1])
     check("path separation", pk_a != pk_b)
 
-    # 3. descriptor carries a valid BIP 380 checksum and round-trips
+    # 3. the key depends only on the FIPS seed prefix of the HKDF output
+    ent = path_entropy(algo, seed, [360, 0, 0])
+    n = FIPS_SEEDLEN[algo]
+    pk_prefix, _ = keygen_from_entropy(algo, ent[:n] + os.urandom(HKDF_L - n))
+    check("key fixed by FIPS seed prefix", pk_prefix == pk_a)
+
+    # 4. an out of range index is refused
+    rejected = False
+    try:
+        derive(algo, seed, [HARDENED])
+    except ValueError:
+        rejected = True
+    check("out of range index rejected", rejected)
+
+    # 5. descriptor carries a valid BIP 380 checksum and round-trips
     desc = descriptor(algo, pk_a, fp, [360, 0, 0])
     body, chk = desc.rsplit("#", 1)
     check("descriptor checksum valid", descsum(body) == chk)
 
-    # 4. PSBT fields serialize and parse back exactly
+    # 6. PSBT fields serialize inside a real PSBT and parse back exactly
     commit = hash256(pk_a)
-    sighash = hashlib.sha256(b"spend:input0:ALL").digest()
-    msg = hashlib.sha256(b"BIP-PQSIG/leaf/v0").digest() + sighash
+    sighash = hashlib.sha256(b"BIP341-sighash:input0:SIGHASH_ALL").digest()
+    msg = signature_message(sighash)
     sig = sign(algo, sk_a, msg)
     records = [
         (bytes([PSBT_IN_PQ_PUBKEY, ALGO_ID[algo]]), pk_a),
         (bytes([PSBT_IN_PQ_LEAF_COMMIT]), commit),
         (bytes([PSBT_IN_PQ_SIG, ALGO_ID[algo]]), sig),
     ]
-    blob = serialize_map(records)
-    parsed = dict(parse_map(blob))
+    parsed = parse_psbt_input0(serialize_psbt(records))
     check("psbt round-trip pubkey", parsed[bytes([PSBT_IN_PQ_PUBKEY, ALGO_ID[algo]])] == pk_a)
     check("psbt round-trip signature", parsed[bytes([PSBT_IN_PQ_SIG, ALGO_ID[algo]])] == sig)
 
-    # 5. a PSBT finalized from these fields verifies
+    # 7. a PSBT finalized from these fields verifies
     fpk = parsed[bytes([PSBT_IN_PQ_PUBKEY, ALGO_ID[algo]])]
     fsig = parsed[bytes([PSBT_IN_PQ_SIG, ALGO_ID[algo]])]
     fcommit = parsed[bytes([PSBT_IN_PQ_LEAF_COMMIT])]
     check("finalize commitment matches", hash256(fpk) == fcommit)
     check("finalize signature verifies", verify(algo, fpk, msg, fsig))
 
-    # 6. tampered signature in the PSBT is rejected
+    # 8. tampered signature in the PSBT is rejected
     bad = bytearray(sig); bad[7] ^= 0x01
     check("tampered psbt signature rejected", not verify(algo, fpk, msg, bytes(bad)))
 

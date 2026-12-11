@@ -1,9 +1,12 @@
 {
   "scheme": "BIP-PQHD / PQDESC wallet layer reference vectors",
-  "note": "Deterministic derivation, descriptor and PSBT claims for ML-DSA-44 and SLH-DSA-SHA2-128s. Signatures are not pinned because the libbitcoinpqc signer is derandomized internally; the reference run proves sign and verify round trip.",
-  "hkdf": "HKDF-SHA256(ikm=seed, salt='BIP-PQHD', info='BIP-PQHD/v0/'||algo_id||ser32(0x80000000|i)...)",
+  "note": "Deterministic derivation, descriptor and PSBT claims for ML-DSA-44 and SLH-DSA-SHA2-128s. Signatures are not pinned. The reference run proves sign and verify round trip and that tampering is rejected, independent of the signer's nonce strategy.",
+  "hkdf": "HKDF-SHA256(ikm=seed, salt='BIP-PQHD', info='BIP-PQHD/v0/'||algo_id||ser32(0x80000000|i)..., L=128)",
+  "keygen_seed_mapping": "KeyGen is seeded with the first S bytes of the HKDF output. S=32 for ML-DSA-44 (FIPS 204 seed), S=48 for SLH-DSA-SHA2-128s (SK.seed||SK.prf||PK.seed, FIPS 205). Bytes beyond S are not part of the key.",
+  "index_range": "0 <= i < 2^31, with the hardened high bit set by the scheme",
   "seed_hex": "0101010101010101010101010101010101010101010101010101010101010101",
   "origin_fingerprint_hex": "72cd6e84",
+  "origin_fingerprint_def": "first 4 bytes of SHA256(seed), not the BIP 32 fingerprint",
   "psbt_input_types": {
     "PSBT_IN_PQ_PUBKEY": "0x21",
     "PSBT_IN_PQ_SIG": "0x22",
