@@ -59,9 +59,19 @@ class Signature(C.Structure):
 
 lib = C.CDLL(DYLIB)
 lib.bitcoin_pqc_public_key_size.restype = C.c_size_t
+lib.bitcoin_pqc_public_key_size.argtypes = [C.c_int]
 lib.bitcoin_pqc_signature_size.restype = C.c_size_t
-for fn in ("keygen", "sign", "verify"):
-    getattr(lib, "bitcoin_pqc_" + fn).restype = C.c_int
+lib.bitcoin_pqc_signature_size.argtypes = [C.c_int]
+lib.bitcoin_pqc_keygen.restype = C.c_int
+lib.bitcoin_pqc_keygen.argtypes = [C.c_int, C.POINTER(Keypair), C.c_char_p, C.c_size_t]
+lib.bitcoin_pqc_sign.restype = C.c_int
+lib.bitcoin_pqc_sign.argtypes = [
+    C.c_int, C.c_char_p, C.c_size_t, C.c_char_p, C.c_size_t, C.POINTER(Signature)]
+lib.bitcoin_pqc_verify.restype = C.c_int
+lib.bitcoin_pqc_verify.argtypes = [
+    C.c_int, C.c_char_p, C.c_size_t, C.c_char_p, C.c_size_t, C.c_char_p, C.c_size_t]
+lib.bitcoin_pqc_keypair_free.argtypes = [C.POINTER(Keypair)]
+lib.bitcoin_pqc_signature_free.argtypes = [C.POINTER(Signature)]
 
 
 def keygen_from_entropy(algo, entropy):
