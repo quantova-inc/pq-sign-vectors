@@ -48,6 +48,8 @@ The `cose-mldsa` directory carries a COSE_Sign1 interop corpus for ML-DSA at the
 
 The `ml-dsa-context` directory carries an ML-DSA interop corpus signed with an explicit context string, matching a ledger that signs with a context such as the soranet_pq crate in Hyperledger Iroha, with a context binding reject case.
 
+The `slh-dsa-context` directory carries the hash based counterpart, an SLH-DSA interop corpus under FIPS 205 signed with an explicit context string across the SHA2 128s, 192s and 256s parameter sets, with a context binding reject case. The SLH-DSA-SHA2-128s verifier in libbitcoinpqc reproduces its empty context cases.
+
 ## ML-KEM key agreement
 
 The `ml-kem-768` directory carries a NIST ACVP conformance corpus for ML-KEM-768 under FIPS 203, the key encapsulation mechanism on the confidentiality side, covering key generation, encapsulation and decapsulation including an implicit rejection case. The vendored PQClean ML-KEM-768 in btxchain/btx reproduces it exactly.
